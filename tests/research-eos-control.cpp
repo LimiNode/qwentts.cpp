@@ -14,11 +14,13 @@ static void check(bool condition, const char * name) {
 
 int main() {
     ResearchEosControl control;
-    for (const char * valid : {"", "baseline", "penalty:2", "penalty:4", "penalty:6", "alternative-once:8"}) {
+    for (const char * valid : {"", "baseline", "penalty:2", "penalty:4", "penalty:6", "alternative-once:8",
+                               "eos-hold:1", "eos-hold:2", "eos-hold:3"}) {
         check(research_eos_parse(valid, &control), "valid policy");
     }
     for (const char * invalid : {"penalty:0", "penalty:3", "penalty:nan", "penalty:inf",
-                                "penalty:-2", "penalty:2x", "alternative-once:9", " baseline"}) {
+                                "penalty:-2", "penalty:2x", "alternative-once:9", "eos-hold:0",
+                                "eos-hold:4", " baseline"}) {
         check(!research_eos_parse(invalid, &control), "reject unsupported policy");
     }
     check(research_eos_parse(nullptr, &control), "unset policy is baseline");
@@ -116,6 +118,33 @@ int main() {
         1, 1.0f, 1.0f, nullptr, 0, 64, 0, nullptr);
     check(!unchanged.intervened && !control.alternative_used && unchanged.effective == 0,
         "non-EOS decision does not spend alternative");
+
+    // MLX-Audio-style hold: one non-EOS frame after the first EOS, then a
+    // forced terminal EOS on the following decision. This is research-only.
+    research_eos_parse("eos-hold:1", &control);
+    float hold_first[] = {1.0f, 100.0f, 2.0f};
+    auto hold = research_eos_sample(control, hold_first, 3, 1, 2, 0.9f,
+        1, 1.0f, 1.0f, nullptr, 0, 64, 0, nullptr);
+    check(hold.initial == 1 && hold.effective != 1 && hold.intervened && control.hold_left == 0,
+        "EOS hold emits one non-EOS frame");
+    float hold_terminal[] = {1.0f, 100.0f, 2.0f};
+    hold = research_eos_sample(control, hold_terminal, 3, 1, 3, 0.9f,
+        1, 1.0f, 1.0f, nullptr, 0, 64, 1, nullptr);
+    check(hold.effective == 1 && hold.intervened, "EOS hold forces terminal EOS");
+
+    research_eos_parse("eos-hold:2", &control);
+    float hold_two[] = {1.0f, 100.0f, 2.0f};
+    hold = research_eos_sample(control, hold_two, 3, 1, 2, 0.9f,
+        1, 1.0f, 1.0f, nullptr, 0, 64, 0, nullptr);
+    check(hold.initial == 1 && control.hold_left == 1, "two-frame hold starts state");
+    float hold_two_next[] = {1.0f, 100.0f, 2.0f};
+    hold = research_eos_sample(control, hold_two_next, 3, 1, 3, 0.9f,
+        1, 1.0f, 1.0f, nullptr, 0, 64, 1, nullptr);
+    check(hold.effective != 1 && control.hold_left == 0, "two-frame hold emits second frame");
+    float hold_two_terminal[] = {1.0f, 100.0f, 2.0f};
+    hold = research_eos_sample(control, hold_two_terminal, 3, 1, 4, 0.9f,
+        1, 1.0f, 1.0f, nullptr, 0, 64, 2, nullptr);
+    check(hold.effective == 1, "two-frame hold terminates after both frames");
 
     research_eos_parse("penalty:4", &control);
     float penalty_input[] = {2.0f, -1.0f, 3.0f};

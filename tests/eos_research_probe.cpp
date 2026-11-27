@@ -20,6 +20,17 @@ using Clock = std::chrono::steady_clock;
 using JsonDoc = std::unique_ptr<yyjson_doc, decltype(&yyjson_doc_free)>;
 constexpr size_t kMaxSamples = 2048 * 1920;
 
+float research_temperature_from_env(const char * name, float fallback) {
+    const char * text = std::getenv(name);
+    if (!text || !*text) return fallback;
+    char * end = nullptr;
+    const float value = std::strtof(text, &end);
+    if (!end || *end != '\0' || !std::isfinite(value) || value <= 0.0f || value > 2.0f) {
+        throw std::runtime_error(std::string(name) + " must be finite and in (0,2]");
+    }
+    return value;
+}
+
 std::string read_bytes(const std::string & path, size_t limit) {
     std::ifstream file(path, std::ios::binary | std::ios::ate);
     if (!file || file.tellg() < 0 || static_cast<size_t>(file.tellg()) > limit) {
@@ -803,6 +814,13 @@ int main(int argc, char ** argv) {
                 auto & p = params[lane];
                 qt_tts_default_params_ex(&p, sizeof(p));
                 apply_sampler_control(p, sampler_controls[group_index]);
+                // Research-only temperature overrides.  Keep the production
+                // defaults untouched; the runner records the effective values
+                // in results.jsonl for each lane.
+                p.temperature = research_temperature_from_env(
+                    "QWEN_RESEARCH_TALKER_TEMPERATURE", p.temperature);
+                p.subtalker_temperature = research_temperature_from_env(
+                    "QWEN_RESEARCH_PREDICTOR_TEMPERATURE", p.subtalker_temperature);
                 p.text = text.c_str(); p.lang = language.c_str();
                 if (custom_voice) {
                     p.speaker = speaker_name.c_str();

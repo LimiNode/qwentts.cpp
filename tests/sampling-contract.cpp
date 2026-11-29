@@ -183,5 +183,27 @@ int main(int argc, char **argv) {
     if (!check(top_p_selected == 1, "top-p retains the boundary-crossing candidate")) {
         return 1;
     }
+
+    // EOS is an ordinary candidate once the initial two-frame guard has
+    // expired.  The host sampler must not restore it after top-k/top-p has
+    // removed it from the candidate set (MLX-Audio #897 regression seam).
+    float eos_outside_top_k[] = {4.0F, 3.0F, 2.0F, 1.0F};
+    if (!check(sample_top_k_p_with_uniform(eos_outside_top_k, 4, 1.0F, 2, 1.0F,
+                                           1.0F, nullptr, 0, 0.99F) != 3,
+               "top-k does not restore EOS outside its candidate set")) {
+        return 1;
+    }
+    float eos_outside_top_p[] = {4.0F, 3.0F, 2.0F, 1.0F};
+    if (!check(sample_top_k_p_with_uniform(eos_outside_top_p, 4, 1.0F, 0, 0.70F,
+                                           1.0F, nullptr, 0, 0.99F) != 3,
+               "top-p does not restore EOS outside its nucleus")) {
+        return 1;
+    }
+    float eos_rank_one[] = {1.0F, 2.0F, 3.0F, 4.0F};
+    if (!check(sample_top_k_p_with_uniform(eos_rank_one, 4, 1.0F, 1, 1.0F,
+                                           1.0F, nullptr, 0, 0.5F) == 3,
+               "rank-one EOS remains selectable")) {
+        return 1;
+    }
     return 0;
 }

@@ -5,6 +5,9 @@ Technical reference for qwentts.cpp, the GGML port of Qwen3-TTS 12 Hz
 GGUF, the inference pipeline, the GGML graph conventions, and the CLI
 tools.
 
+See the [experimental Predictor lookup and prefill investigation](native-predictor-prefill-performance.md)
+for the model-free checks and bounded CPU parity evidence.
+
 ## Upstream model
 
 Qwen3-TTS 12 Hz (Qwen team / Alibaba, Apache 2.0) is a multilingual

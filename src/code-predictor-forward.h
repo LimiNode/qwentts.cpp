@@ -317,7 +317,12 @@ static void code_predictor_pass_append(struct ggml_context *           gctx,
     struct ggml_tensor * ids_in = ggml_view_1d(gctx, sp->codes, N, (size_t) g_head * sp->codes->nb[1]);
     ggml_set_name(ids_in, "sub_code_ids");
 
-    struct ggml_tensor * x_in = ggml_get_rows(gctx, embd_table, ids_in);  // [hidden, N]
+    // Precomputed columns are valid only for the same single-lane arithmetic.
+    const bool lookup = T == 1 && N == 1 && g_head > 0 && (size_t) g_head <= cw->mtp_lookup.size();
+    if (lookup) {
+        embd_table = cw->mtp_lookup[(size_t) g_head - 1];
+    }
+    struct ggml_tensor * x_in = ggml_get_rows(gctx, embd_table, ids_in);
     if (T == 2) {
         struct ggml_tensor * bridge_cols =
             ggml_view_2d(gctx, hidden_bridge, hidden_bridge->ne[0], N, hidden_bridge->nb[1], 0);
@@ -330,12 +335,8 @@ static void code_predictor_pass_append(struct ggml_context *           gctx,
 
     // small_to_mtp projection: Linear(talker_hidden -> hidden) with bias.
     // When absent (Identity case) the input is already at predictor hidden.
-    struct ggml_tensor * h = x_in;
-    if (cw->mtp_proj_w) {
-        h = ggml_mul_mat(gctx, cw->mtp_proj_w, h);
-        if (cw->mtp_proj_b) {
-            h = ggml_add(gctx, h, cw->mtp_proj_b);
-        }
+    struct ggml_tensor * h = lookup ? x_in : mtp_project(gctx, cw->mtp_proj_w, cw->mtp_proj_b, x_in);
+    if (cw->mtp_proj_w && !lookup) {
         ggml_set_name(h, "mtp_proj_out");
     }
 

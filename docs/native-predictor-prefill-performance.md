@@ -192,5 +192,22 @@ concatenation probe is a separate alternative: preserve each weight row's
 bytes, use disjoint output views, and compare every projection including
 unequal GQA row widths, positive batch widths, and the final PCM. Do not
 assume the new stride/output geometry keeps MMVQ/MMQ reductions unchanged.
-MTP is the candidate implemented in this change; QKV, narrow Top-K, and
-different floating-point schemes remain separate experiments.
+
+The optional `qkv-pack-probe` reads one GGUF group at a time and compares
+separate projections to byte-packed weights with disjoint output views.
+CPU equality was exact for all 33 groups of each pinned Base and RU-stress
+GGUF, at 1, 2, 8 and 9 columns (792 projection comparisons). One column
+requires no output copy. With multiple columns the probe materializes
+strided slices for readback; an engine path must propagate those strides
+or account for copies. This is projection-level evidence with deterministic
+synthetic activations, not a model trajectory or runtime speed comparison.
+
+```powershell
+cmake --build .build/cpu --target qkv-pack-probe
+.build/cpu/qkv-pack-probe.exe <talker.gguf>
+```
+
+On an explicitly approved CUDA device, build this target in the CUDA
+configuration and pass the backend name after the GGUF path. Keep this
+isolated experiment distinct from MTP lookup. No packed QKV path in the
+engine, narrow Top-K, or alternate precision is enabled by this PR.

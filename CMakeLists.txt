@@ -243,6 +243,11 @@ target_link_libraries(test-mtp-lookup PRIVATE qwen-core)
 link_ggml_backends(test-mtp-lookup)
 add_test(NAME mtp_lookup COMMAND test-mtp-lookup)
 
+# Model-dependent diagnostics stay outside the normal build/CTest scope.
+add_executable(qkv-pack-probe EXCLUDE_FROM_ALL tools/qkv-pack-probe.cpp)
+target_link_libraries(qkv-pack-probe PRIVATE qwen-core)
+link_ggml_backends(qkv-pack-probe)
+
 # Cross-language model-free policy parity. The Python script is intentionally
 # dependency-free and compares the explicit-u native seam against a small
 # reference implementation over fixed edge-case vectors.

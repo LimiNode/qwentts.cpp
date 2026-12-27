@@ -172,9 +172,9 @@ graphs ON and OFF.
 
 The local pinned Base and RU-stress metadata agree on every layer: 28 Talker
 Q8_0 triples with K=2048 and 5 Predictor Q8_0 triples with K=1024. The Q/K/V
-output widths are 2048/1024/1024 for both. With (14\) genuinely single-column
+output widths are 2048/1024/1024 for both. With 14 single-column
 Predictor passes and one single-column Talker decode, the eligible upper
-bound is (2 × (28 + 14 × 5) = 196\) redundant Q8_1 preparations per audio
+bound is 2 × (28 + 14 × 5) = 196 redundant Q8_1 preparations per audio
 frame. Including the two-column initial Predictor pass would give 206 only
 if that path were also explicitly qualified. These are counts, not time saved.
 

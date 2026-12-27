@@ -170,6 +170,21 @@ weight types, compute-buffer views, multiple columns and non-CUDA backends
 can select different paths. Measure the actual launch sequence with CUDA
 graphs ON and OFF.
 
+The local pinned Base and RU-stress metadata agree on every layer: 28 Talker
+Q8_0 triples with K=2048 and 5 Predictor Q8_0 triples with K=1024. The Q/K/V
+output widths are 2048/1024/1024 for both. With (14\) genuinely single-column
+Predictor passes and one single-column Talker decode, the eligible upper
+bound is (2 × (28 + 14 × 5) = 196\) redundant Q8_1 preparations per audio
+frame. Including the two-column initial Predictor pass would give 206 only
+if that path were also explicitly qualified. These are counts, not time saved.
+
+The November Nsight probe on CMP rejected CUDA tracing (`ERR_NVCMPGPU`).
+Its 82 host NVTX events cannot confirm kernel counts. Start with a
+bounded host dispatch observer on the current sm75 build that records
+weight type, matrix shape, chosen route and the quantization-launch site.
+Collect once with capture OFF and separately through graph capture/replay;
+observer logging must be disabled for the timed pairs.
+
 Prefer an explicit same-type Q/K/V group at the backend boundary over
 memoizing an input pointer. The allocator reuses addresses, values change
 each replay, and CUDA-graph stream dependencies matter. A weight-row

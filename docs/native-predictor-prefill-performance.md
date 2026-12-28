@@ -1,9 +1,10 @@
 
 # Native Predictor and prefill performance investigation
 
-Status: CPU-qualified diagnostic and opt-in Predictor experiment, December 2026.
-CUDA parity and latency are open. Defaults, engine ABI, codec sampling, model
-files and the Bridge engine pin are unchanged.
+Status: CPU and CMP 50HX measurements of the opt-in Predictor experiment,
+December 2026. Warm synthesis took 0.58% less time on Base and 1.11% less
+on RU-stress; startup was slower. Defaults, engine ABI, codec sampling,
+model files and the Bridge engine pin are unchanged.
 
 ## MTP projections: exact single-lane lookup
 
@@ -106,6 +107,142 @@ ae9f3549a374efd65ce6097383a6471b4c04e6cabadc948ec3ebfaa62f9387ee  en-unseen.txt
    Report first PCM p50/p95; the CLI's first frame-code timestamp is not first
    PCM. Do not mix in altered weights, cache modes, unrelated sampler changes,
    or a different GGML rev. No performance number here substitutes for this.
+
+### CMP 50HX: measured 2026-12-28
+
+**A small steady-state saving, no material improvement to first PCM.**
+Keep lookup opt-in. The modest saving does not justify a default change
+for short-lived processes. Here “RU” is the **full-strength** control,
+not a new adapter, and this is the native engine, not Bridge or Python.
+
+| Warm metric, OFF → ON | Base Q8_0 | RU-stress Q8_0 |
+| --- | ---: | ---: |
+| First PCM p50, ms | 180.24 → 179.97 | 179.88 → 179.86 |
+| First PCM p95, ms | 181.32 → 181.30 | 181.33 → 181.21 |
+| Prefill p50, ms | 153.52 → 153.37 | 153.53 → 153.57 |
+| Talker, ms/frame | 5.997 → 5.994 | 6.010 → 5.995 |
+| Predictor, ms/frame | 10.801 → 10.663 | 10.905 → 10.648 |
+| Codec, ms/frame | 5.148 → 5.148 | 5.118 → 5.115 |
+| Overall RTF | 0.30842 → 0.30663 | 0.31155 → 0.30810 |
+| Mean wall time/request, ms | 1505.10 → 1496.34 | 1430.03 → 1414.18 |
+| Wall time saved / throughput gain | 0.58% / 0.59% | 1.11% / 1.12% |
+| Predictor time saved | 1.28% | 2.36% |
+| Pairs with faster completion | 29/32 | 28/32 |
+| Pairs with faster first PCM | 17/32 | 19/32 |
+
+Four matched blocks of eight timed requests per model. Four texts recur
+at two seeds, so these are **not 32 independent prompts**. By block:
+
+| OFF/ON order | Base wall saving | RU wall saving |
+| --- | ---: | ---: |
+| 0: OFF first | 0.79% | 1.05% |
+| 1: ON first | 0.24% | 1.17% |
+| 2: ON first | 0.61% | 1.20% |
+| 3: OFF first | 0.69% | 1.01% |
+
+Omitting any one block leaves 0.51–0.70% for Base and 1.08–1.14% for RU.
+Counting only natural EOS requests gives 0.45% and 1.16%, respectively.
+This is evidence on this device and corpus only; the ordering of first PCM
+varied, and the p95 here is just the second slowest observation.
+
+| Startup (four new timing processes per setting), median ms unless noted | Base OFF → ON | RU OFF → ON |
+| --- | ---: | ---: |
+| `qt_init` | 3064.6 → 3613.6 | 3016.3 → 3539.1 |
+| Of which, table construction | 0 → 524.5 | 0 → 513.5 |
+| First PCM of first request, including init | 4609.6 → 5146.7 | 4547.1 → 5059.7 |
+| Three warmup calls, excluding init | 5897.7 → 5901.0 | 5748.6 → 5718.7 |
+| Sampled peak device memory, MiB (single-lane timing) | 3664 → 3776 | 3664 → 3776 |
+
+“Cold” means a fresh model context and process, **not** cold disk caches.
+Table construction is included in load, not an additional charge on top.
+At the measured frame-weighted rates, table cost alone breaks even at
+about **292 s** of generated audio for Base and **149 s** for RU
+(`table_ms / (wall_ms_per_frame_off - wall_ms_per_frame_on) × 0.08`).
+This extrapolates beyond a single measured session; do not assume it applies
+to a different prompt mix or device. The sampled difference agrees with
+the 112 MiB payload; the highest supervisor reading across all modes,
+including batch, was 4,875,878,400 bytes.
+
+#### Exactness and timing procedure
+
+- Tested engine `4af9c84b0c7971b827f1ebc70993ef315ab03915` with the GGML
+  pin above, MSVC 19.44 Release, CUDA 13.3 sm75 with graphs, OpenMP on,
+  18 CPU threads, driver 581.94, one CMP 50HX. Same DLL for OFF and ON:
+  `a7bb9603e004b09fad34c9505163da81280ef1fdd412f5efef9ada7e94ea5877`.
+  GGML CUDA DLL: `a2f7fb0c0e9f97887fc1601a0a6efe11d998b3dba718faaab24a5dcf7e5a8606`.
+- On each model, all 14 × 2,048 Q8_0+bias projections matched the
+  original CUDA0 path byte for byte. Then 12 single-lane and two overlapping
+  batch requests per model matched OFF vs ON: every one of 1,342 paired
+  frames × 16 books, finish reasons, chunks and raw 24 kHz mono FP32 PCM.
+  The short A returned identically after the longer B and at the end.
+  Both batch slots were admitted before the first decode. The batch path
+  is a negative control; it still uses the original projection.
+- Only then: tracing off. Four blocks, one fresh process per arm, three
+  excluded warmups in each, then the same shuffled order in each pair.
+  All 176 timing-session calls, including warmups, matched their traced
+  PCM, frames and finish reason. No claim to trace codes while tracing is
+  disabled. There were 1,952 paired timed frames for Base and 1,836 for
+  RU, with 20 natural EOS and 12 deliberate caps per model and setting.
+  Caps are performance controls, not evidence of speech completeness.
+- [Per-request measurements](mtp-cmp50hx-20261228-metrics.csv) and
+  [process measurements](mtp-cmp50hx-20261228-sessions.csv) include
+  all calls and starts, including controls. Join on model, mode, lookup.
+  Use only `time0`–`time3`, zero-based index ≥3, for warm estimates.
+  Use the median and nearest-rank p95 of `first_ms` (first PCM callback),
+  **not** `ttfa_ms` (engine). RTF is Σwall_ms / (80 × Σframes); per-frame
+  costs use the same frame weighting. Saving = 1 − ON/OFF. Output writes
+  follow `qt_synthesize` and are outside the wall timer. The code hash is
+  SHA-256 of compact JSON with no whitespace, frame-major then book-major.
+- The private Bridge run root is
+  `.tmp/base-acceptance/mtp54-cmp50hx-20261228-001/`.
+  Local `bench/plan.json` SHA-256 is
+  `a6b52a1684e00360506ecc60f3da83af185361e4144f717e86d23a9b75b61006`;
+  `bench/complete.json` SHA-256 is
+  `97607eff0e80f264eebf0707be9ba43c998bd89226648c269a7697565723b235`.
+  Logs and PCM are local, not distributed. This benchmark used 499.891 s
+  inside a shared 1,300.265 s window. Minimum Windows commit headroom
+  during the benchmark was 26.53 GiB, with a one-time 32 GiB admission
+  threshold and an 8 GiB stop limit. No second GPU or overlapping models.
+
+#### Reproduce on a separately authorized device
+
+Use the model and ICL hashes in the CPU section. Keys `short`, `long`,
+`english` point to the three text files there, and `mgu` is `original.txt`
+(SHA-256 `d917e809733280d0fcc4603828e8253593839a22e29161216868f18ef4ba8a5e`).
+Use exact bytes, no frontend, guard or additional sampling options. The
+[stream capture client](../tools/mtp-stream.cpp) is an optional shared-ABI
+diagnostic built separately from the model. Its source is byte-identical
+to the one compiled directly against the tested DLL. Use ASCII filesystem
+paths for this diagnostic on Windows; spoken text is UTF-8.
+
+For each session, feed UTF-8 lines without BOM, in CSV index order:
+`<seed> <cap> <language> <text>` (English for `english`, Russian otherwise).
+Use binary stdin redirection from a prepared file, not a recoding shell
+pipeline. Supply existing local inputs and a fresh output directory per
+process. Width 2 is for `batch` only. Require the admission check in its
+log; the enqueue stagger alone does not guarantee a batch. For example,
+in an x64 MSVC shell with CUDA on PATH, after restricting visible devices
+to the approved UUID and clearing unrelated QWEN/GGML overrides:
+
+```powershell
+cmake -S . -B .build/cmp -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=75 -DGGML_CUDA=ON -DGGML_CUDA_GRAPHS=ON -DGGML_NATIVE=OFF -DGGML_OPENMP=ON -DBUILD_SHARED_LIBS=ON -DQWEN_SHARED=ON
+cmake --build .build/cmp --target test-mtp-lookup mtp-stream
+$env:GGML_BACKEND = 'CUDA0'
+.build/cmp/test-mtp-lookup.exe $Talker CUDA0
+```
+
+For each OFF/ON process set `QWEN_TTS_MTP_LOOKUP` to 0/1 respectively.
+Set `QWEN_TTS_FULL_AR_TRACE=1` for `check` and `batch`; leave it **unset**
+for timing. Example from a Python harness with already prepared UTF-8 rows:
+
+```python
+subprocess.run(
+    [".build/cmp/mtp-stream.exe", talker, codec, speaker, rvq, prompt,
+     str(width), new_pcm_dir],
+    input=rows_bytes, stdout=out_file, stderr=log_file, check=True,
+    env=session_env, timeout=210,
+)
+```
 
 ## Prefill: archived MMQ / Stream-K result
 

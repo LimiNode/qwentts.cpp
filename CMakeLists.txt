@@ -248,6 +248,13 @@ add_executable(qkv-pack-probe EXCLUDE_FROM_ALL tools/qkv-pack-probe.cpp)
 target_link_libraries(qkv-pack-probe PRIVATE qwen-core)
 link_ggml_backends(qkv-pack-probe)
 
+# Measure the actual shared ABI and its first PCM callback, not the CLI or core.
+if(QWEN_SHARED)
+    add_executable(mtp-stream EXCLUDE_FROM_ALL tools/mtp-stream.cpp)
+    target_include_directories(mtp-stream PRIVATE src)
+    target_link_libraries(mtp-stream PRIVATE qwen Threads::Threads)
+endif()
+
 # Cross-language model-free policy parity. The Python script is intentionally
 # dependency-free and compares the explicit-u native seam against a small
 # reference implementation over fixed edge-case vectors.

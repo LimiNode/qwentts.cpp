@@ -15,7 +15,7 @@ jobs:
       - name: Configure
         run: cmake -S . -B build -DQWEN_SHARED=ON -DGGML_NATIVE=OFF
       - name: Build shared library and regression tests
-        run: cmake --build build --target qwen test-abi-c test-sampling-contract test-sampling-graph-contract test-eos-guard-contract test-mtp-lookup qkv-pack-probe --parallel 2
+        run: cmake --build build --target qwen test-abi-c test-sampling-contract test-sampling-graph-contract test-eos-guard-contract test-mtp-lookup qkv-pack-probe mtp-stream --parallel 2
       - name: Run ABI probe and sampling contract
         run: |
           ./build/test-abi-c
@@ -32,7 +32,7 @@ jobs:
         run: cmake -S . -B build -DQWEN_SHARED=ON -DGGML_NATIVE=OFF
       - name: Build shared library and regression tests
         shell: pwsh
-        run: cmake --build build --config Release --target qwen test-abi-c test-sampling-contract test-sampling-graph-contract test-eos-guard-contract test-mtp-lookup qkv-pack-probe --parallel 2
+        run: cmake --build build --config Release --target qwen test-abi-c test-sampling-contract test-sampling-graph-contract test-eos-guard-contract test-mtp-lookup qkv-pack-probe mtp-stream --parallel 2
       - name: Run ABI probe and sampling contract
         shell: pwsh
         run: |

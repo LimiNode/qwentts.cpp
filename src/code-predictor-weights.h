@@ -25,11 +25,14 @@
 #include "ggml-backend.h"
 #include "ggml.h"
 #include "gguf-weights.h"
+#include "mtp-lookup.h"
 #include "talker-weights.h"
+#include "timer.h"
 #include "weight-ctx.h"
 
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -57,6 +60,7 @@ struct CodePredictorWeights {
     // (0.6B case). Loaded with gf_try_load_tensor so absence is silent.
     struct ggml_tensor * mtp_proj_w;
     struct ggml_tensor * mtp_proj_b;
+    std::vector<ggml_tensor *> mtp_lookup;  // Optional, indexed by input codebook, never used for prefill.
 
     // Layers reuse the same TalkerLayer struct since the per-layer
     // tensor set is identical. Only the model-level wiring differs.
@@ -99,6 +103,11 @@ static bool code_predictor_weights_load(CodePredictorWeights * cw, const GGUFMod
                     + 2 * cw->num_acoustic_codebooks  // 15 embeds + 15 heads
                     + cw->num_hidden_layers * 11      // 11 per layer
                     + 8;                              // headroom
+    const char * lookup = std::getenv("QWEN_TTS_MTP_LOOKUP");
+    const bool precompute = lookup && std::strcmp(lookup, "1") == 0;
+    if (precompute) {
+        n_tensors += cw->num_acoustic_codebooks - 1;
+    }
     WeightCtx wctx;
     wctx_init(&wctx, n_tensors);
 
@@ -109,6 +118,24 @@ static bool code_predictor_weights_load(CodePredictorWeights * cw, const GGUFMod
     // because upstream uses nn.Identity in that case.
     cw->mtp_proj_w = gf_try_load_tensor(&wctx, gf, "code_pred.mtp_proj.weight");
     cw->mtp_proj_b = gf_try_load_tensor(&wctx, gf, "code_pred.mtp_proj.bias");
+
+    if (precompute && cw->mtp_proj_w) {
+        // The extra resident allocation is experimental, not an unbounded
+        // claim on backend memory for arbitrary GGUF geometry.
+        constexpr size_t lookup_limit = 256 * 1024 * 1024;
+        const auto n = (size_t) (cw->num_acoustic_codebooks - 1);
+        if (cw->vocab_size <= 0 ||
+            (n && lookup_limit / sizeof(float) / n / (size_t) cw->hidden_size < (size_t) cw->vocab_size)) {
+            fprintf(stderr, "[CodePredictor] MTP lookup geometry exceeds its supported size\n");
+            wctx_free(&wctx);
+            return false;
+        }
+        for (int g = 0; g + 1 < cw->num_acoustic_codebooks; ++g) {
+            auto * table = ggml_new_tensor_2d(wctx.ctx, GGML_TYPE_F32, cw->hidden_size, cw->vocab_size);
+            ggml_format_name(table, "code_pred.mtp_lookup.%d", g);
+            cw->mtp_lookup.push_back(table);
+        }
+    }
 
     for (int g = 0; g < cw->num_acoustic_codebooks; g++) {
         char name[160];
@@ -152,7 +179,24 @@ static bool code_predictor_weights_load(CodePredictorWeights * cw, const GGUFMod
 
     if (!wctx_alloc(&wctx, backend)) {
         fprintf(stderr, "[CodePredictor] FATAL: backend allocation failed\n");
+        wctx_free(&wctx);
+        cw->mtp_lookup.clear();
         return false;
+    }
+    if (!cw->mtp_lookup.empty()) {
+        Timer timer;
+        size_t bytes = 0;
+        for (size_t g = 0; g < cw->mtp_lookup.size(); ++g) {
+            if (!mtp_fill_table(backend, cw->mtp_proj_w, cw->mtp_proj_b, cw->codec_embedding[g], cw->mtp_lookup[g])) {
+                fprintf(stderr, "[CodePredictor] MTP lookup failed for codebook %zu\n", g);
+                cw->mtp_lookup.clear();
+                wctx_free(&wctx);
+                return false;
+            }
+            bytes += ggml_nbytes(cw->mtp_lookup[g]);
+        }
+        fprintf(stderr, "[CodePredictor] MTP lookup: %zu FP32 tables, %zu bytes, %.3f ms\n",
+                cw->mtp_lookup.size(), bytes, timer.ms());
     }
     cw->weight_ctx = wctx.ctx;
     cw->weight_buf = wctx.buffer;
@@ -176,6 +220,7 @@ static void code_predictor_weights_free(CodePredictorWeights * cw) {
         cw->weight_ctx = NULL;
     }
     cw->layers.clear();
+    cw->mtp_lookup.clear();
     cw->codec_embedding.clear();
     cw->lm_head.clear();
 }
